@@ -1,0 +1,10 @@
+{
+  "name": "needs-you",
+  "version": "1.2.0",
+  "description": "Calls you back when Claude needs your input: a flashing banner, the whole window tinted in your chosen colour, and the window brought to the front (Windows). Clears when you click the window, start typing or press Got it.",
+  "author": { "name": "Winovate Labs", "url": "https://github.com/winovatelabs" },
+  "homepage": "https://github.com/Winovatelabs/needs-you",
+  "repository": "https://github.com/Winovatelabs/needs-you",
+  "keywords": ["notification", "attention", "alert", "focus", "vscode"],
+  "types": "./types/index.d.ts"
+}

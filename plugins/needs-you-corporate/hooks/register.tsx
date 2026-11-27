@@ -12,18 +12,19 @@ import {
   parseColor,
   vscodeColors,
 } from './palette'
+import { bringToFront, stopWatching } from './focus'
 
 const NOTIFY_KEY = 'needs-you'
 
 // Bump a shape tag whenever that value's fields change.
-const alertAtom = atom({ plugin: 'needs-you', key: 'alert' } as const, null, {
+const alertAtom = atom({ plugin: 'needs-you-corporate', key: 'alert' } as const, null, {
   shape: 'alert-1',
 })
-const flashAtom = atom({ plugin: 'needs-you', key: 'flash' } as const, false)
-const vscodeBackupAtom = atom({ plugin: 'needs-you', key: 'vscodeBackup' } as const, null, {
+const flashAtom = atom({ plugin: 'needs-you-corporate', key: 'flash' } as const, false)
+const vscodeBackupAtom = atom({ plugin: 'needs-you-corporate', key: 'vscodeBackup' } as const, null, {
   shape: 'vscode-backup-1',
 })
-const isThemedAtom = atom({ plugin: 'needs-you', key: 'isThemed' } as const, false)
+const isThemedAtom = atom({ plugin: 'needs-you-corporate', key: 'isThemed' } as const, false)
 
 // ---- The whole-app highlight -------------------------------------------------
 
@@ -80,11 +81,6 @@ function formatWait(ms: number): string {
   if (s < 60) return `${s}s`
   const m = Math.floor(s / 60)
   return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`
-}
-
-function baseName(path: string): string {
-  const parts = path.split(/[\\/]/).filter(p => p !== '')
-  return parts[parts.length - 1] ?? ''
 }
 
 async function readSettings(
@@ -158,43 +154,6 @@ async function unthemeDesktop($: EngineInterface): Promise<void> {
   await update($, isThemedAtom, () => false)
 }
 
-// ---- Bring the window to the front -------------------------------------------
-
-// Each alert's window watchers carry its generation; a dismiss moves it on,
-// and a watcher of an older generation stops (ending its PowerShell).
-let watchGen = 0
-
-async function watchWindow($: EngineInterface, argv: string[], gen: number): Promise<void> {
-  const child = $.process.spawn({ argv })
-  for await (const { stream, text } of child) {
-    if (gen !== watchGen) break
-    if (stream === 'stdout' && text.includes('BACK')) {
-      await dismiss($, 'clicked the window')
-      break
-    }
-    if (stream === 'stdout' && /raised|already|none/.test(text)) {
-      void trace($, `focus: ${text.trim().split(/\r?\n/)[0] ?? ''}`)
-    }
-  }
-}
-
-async function bringToFront($: EngineInterface, surfaces: readonly string[]): Promise<void> {
-  const script = `${$.plugin.root}/scripts/focus.ps1`
-  const targets: [string, string][] = []
-  if (surfaces.includes('vscode')) targets.push(['Code', baseName(await $.session.root())])
-  if (surfaces.includes('desktop')) targets.push(['claude', ''])
-  const gen = watchGen
-  for (const [proc, title] of targets) {
-    const argv = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', script, '-Process', proc, '-WatchSeconds', '21600']
-    if (title !== '') argv.push('-TitleMatch', title)
-    // Runs on in the background: it brings the window forward, then waits for a click in it.
-    void watchWindow($, argv, gen).catch(error => trace($, `watch failed: ${String(error)}`))
-  }
-}
-
-// ---- Raise and dismiss -------------------------------------------------------
-
 async function tick($: EngineInterface): Promise<void> {
   now = await $.clock.now()
   await update($, flashAtom, isOn => !isOn)
@@ -216,7 +175,14 @@ async function highlight($: EngineInterface): Promise<void> {
   const surfaces = await $.session.surfaces()
   const color = await isColorOn($)
   void trace($, `highlight surfaces=${surfaces.join(',')} color=${color ? 'on' : 'off'}`)
-  const jobs: Promise<void>[] = [bringToFront($, surfaces)]
+  const jobs: Promise<void>[] = [
+    bringToFront(
+      $,
+      surfaces,
+      () => dismiss($, 'clicked the window'),
+      line => void trace($, line),
+    ),
+  ]
   if (color && surfaces.includes('vscode')) jobs.push(tintVscode($))
   if (color && (surfaces.includes('desktop') || surfaces.includes('mobile'))) {
     jobs.push(themeDesktop($))
@@ -265,7 +231,7 @@ async function recolor($: EngineInterface): Promise<void> {
 async function dismiss($: EngineInterface, why = 'Got it'): Promise<void> {
   if ((await read($, alertAtom)) === null) return
   void trace($, `dismiss (${why})`)
-  watchGen += 1
+  stopWatching()
   isHighlightedHere = false
   stopFlashing()
   await update($, alertAtom, () => null)

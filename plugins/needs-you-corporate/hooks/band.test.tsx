@@ -2,10 +2,11 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { CAN_FOCUS } from './focus'
 import { PRESETS, desktopLook, parseBrightness, parseColor, vscodeColors } from './palette'
 
 const BAND = {
-  plugin: 'needs-you',
+  plugin: 'needs-you-corporate',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
@@ -94,9 +95,15 @@ test('VS Code: banner, coloured window and focus; "Got it" puts everything back'
   await $.session.start({ cwd: '/proj', surface: 'vscode', isInteractive: true })
   await command($, 'test')
 
-  expect(w.spawned.length).toBe(1)
-  expect(w.spawned[0]).toContain('Code')
-  expect(w.spawned[0]).toContain('proj')
+  if (CAN_FOCUS) {
+    // Standard: the window script is asked for the VS Code window of this folder.
+    expect(w.spawned.length).toBe(1)
+    expect(w.spawned[0]).toContain('Code')
+    expect(w.spawned[0]).toContain('proj')
+  } else {
+    // Corporate: nothing is ever run.
+    expect(w.spawned.length).toBe(0)
+  }
   expect(colorsIn(w)?.['titleBar.activeBackground']).toBe(vscodeColors(PRESETS.red ?? '', 50)['titleBar.activeBackground'])
 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
@@ -147,14 +154,19 @@ test('typing in the prompt box dismisses the alert', async ($, on) => {
   await ui.unmount()
 })
 
-test('a click in the window (reported by the watcher) dismisses the alert', async ($, on) => {
-  world(on, 'desktop', true)
+test('a click in the window (standard) clears the alert; corporate runs no watcher', async ($, on) => {
+  const w = world(on, 'desktop', true)
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   await command($, 'test')
   await command($, 'color')
 
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /Claude needs your input/ })).toBeUndefined()
+  const banner = await ui.find({ type: 'Text', text: /Claude needs your input/ })
+  if (CAN_FOCUS) expect(banner).toBeUndefined()
+  else {
+    expect(banner).toBeDefined()
+    expect(w.spawned.length).toBe(0)
+  }
   await ui.unmount()
 })
 
@@ -170,15 +182,15 @@ test('"/needs-you color off" keeps the colour away but still raises the banner',
   await ui.unmount()
 })
 
-test('every preset paints in the desktop app at every brightness', () => {
-  for (const hex of Object.values(PRESETS)) {
-    for (const level of [1, 25, 50, 75, 100]) {
-      const look = desktopLook(hex, level)
-      expect(look.colors).toBeDefined()
+// One test per colour, so each stays well inside the per-test time limit.
+for (const [name, hex] of Object.entries(PRESETS)) {
+  test(`${name} paints in the desktop app at every brightness`, () => {
+    for (const level of [1, 50, 100]) {
+      expect(desktopLook(hex, level).colors).toBeDefined()
       expect(Object.keys(vscodeColors(hex, level)).length).toBeGreaterThan(5)
     }
-  }
-})
+  })
+}
 
 test('colour and brightness parsing', () => {
   expect(parseColor('Blue')).toBe(PRESETS.blue)

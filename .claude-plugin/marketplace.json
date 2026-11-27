@@ -1,11 +1,17 @@
 {
   "name": "needs-you",
+  "description": "needs-you: Claude Code mods that call you back when Claude needs your input. Install one of the two versions, not both.",
   "owner": { "name": "Winovate Labs", "url": "https://github.com/winovatelabs" },
   "plugins": [
     {
       "name": "needs-you",
-      "source": "./",
-      "description": "Calls you back when Claude needs your input: flashing banner, red window, window to the front."
+      "source": "./plugins/needs-you",
+      "description": "Standard: flashing banner, tinted window, window brought to the front and cleared by a click (Windows, uses a PowerShell script)."
+    },
+    {
+      "name": "needs-you-corporate",
+      "source": "./plugins/needs-you-corporate",
+      "description": "Corporate-safe: flashing banner, tinted window, notification. Runs no scripts or PowerShell and never touches the keyboard or mouse."
     }
   ]
 }

@@ -1,0 +1,10 @@
+{
+  "name": "needs-you-corporate",
+  "version": "1.2.0",
+  "description": "Corporate-safe needs-you: a flashing banner, status line, notification and window tint when Claude needs your input. Runs no scripts or PowerShell and never touches the keyboard or mouse.",
+  "author": { "name": "Winovate Labs", "url": "https://github.com/winovatelabs" },
+  "homepage": "https://github.com/Winovatelabs/needs-you",
+  "repository": "https://github.com/Winovatelabs/needs-you",
+  "keywords": ["notification", "attention", "alert", "corporate", "vscode"],
+  "types": "./types/index.d.ts"
+}
