@@ -1,0 +1,6 @@
+# Written by Claude Code when it loads the mod
+.claude-plugin/types/
+# The mod's own diagnostic trace
+trace.log
+*.log
+.DS_Store

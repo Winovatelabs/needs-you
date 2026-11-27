@@ -1,0 +1,11 @@
+{
+  "name": "needs-you",
+  "owner": { "name": "Winovate Labs", "url": "https://github.com/winovatelabs" },
+  "plugins": [
+    {
+      "name": "needs-you",
+      "source": "./",
+      "description": "Calls you back when Claude needs your input: flashing banner, red window, window to the front."
+    }
+  ]
+}
