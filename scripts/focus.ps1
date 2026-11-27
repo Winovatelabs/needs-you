@@ -2,9 +2,13 @@
 # button until the person looks at it. Used by the needs-you mod.
 #   -Process     process name without .exe (Code, Claude)
 #   -TitleMatch  optional text the window title must contain (e.g. the folder name)
+#   -WatchSeconds  after raising, keep running up to this long and print BACK
+#                  once the person clicks inside a window of that process.
+#                  Prints a dot every 2 s so the caller can stop it.
 param(
   [Parameter(Mandatory = $true)][string]$Process,
-  [string]$TitleMatch = ''
+  [string]$TitleMatch = '',
+  [int]$WatchSeconds = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +31,16 @@ public static class NeedsYouWin {
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+
+  public static bool IsMouseDown() {
+    return (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
+  }
+
+  public static bool IsForegroundIn(HashSet<uint> pids) {
+    uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    return pids.Contains(pid);
+  }
 
   [StructLayout(LayoutKind.Sequential)]
   public struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
@@ -73,6 +87,24 @@ if ($TitleMatch -ne '') {
 if ($null -eq $match) { $match = $windows | Select-Object -First 1 }
 if ($null -eq $match) { Write-Output "none: no visible $Process window"; exit 0 }
 
-if ([NeedsYouWin]::GetForegroundWindow() -eq $match) { Write-Output "already: $([NeedsYouWin]::Title($match))"; exit 0 }
-[NeedsYouWin]::Raise($match)
-Write-Output "raised: $([NeedsYouWin]::Title($match))"
+if ([NeedsYouWin]::GetForegroundWindow() -eq $match) {
+  Write-Output "already: $([NeedsYouWin]::Title($match))"
+} else {
+  [NeedsYouWin]::Raise($match)
+  Write-Output "raised: $([NeedsYouWin]::Title($match))"
+}
+if ($WatchSeconds -le 0) { exit 0 }
+
+# Wait for a mouse click while one of this process's windows is in front.
+# A button already held when watching starts is ignored until released.
+$deadline = (Get-Date).AddSeconds($WatchSeconds)
+$nextDot = (Get-Date).AddSeconds(2)
+$armed = -not [NeedsYouWin]::IsMouseDown()
+while ((Get-Date) -lt $deadline) {
+  $down = [NeedsYouWin]::IsMouseDown()
+  if (-not $down) { $armed = $true }
+  elseif ($armed -and [NeedsYouWin]::IsForegroundIn($pids)) { Write-Output 'BACK'; exit 0 }
+  if ((Get-Date) -ge $nextDot) { Write-Output '.'; $nextDot = (Get-Date).AddSeconds(2) }
+  Start-Sleep -Milliseconds 50
+}
+Write-Output 'TIMEOUT'

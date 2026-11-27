@@ -1,8 +1,17 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Alert, VscodeBackup } from '../types'
-import { makeColors } from './make-colors.js'
+import {
+  DEFAULT_BRIGHTNESS,
+  DEFAULT_COLOR,
+  PRESETS,
+  colorName,
+  desktopLook,
+  parseBrightness,
+  parseColor,
+  vscodeColors,
+} from './palette'
 
 const NOTIFY_KEY = 'needs-you'
 
@@ -18,47 +27,8 @@ const isThemedAtom = atom({ plugin: 'needs-you', key: 'isThemed' } as const, fal
 
 // ---- The whole-app highlight -------------------------------------------------
 
-// Desktop app: every surface turns deep red, with amber accents.
-const { theme: ALERT_COLORS } = makeColors({
-  label: 'Needs you',
-  only: 'dark',
-  roles: { accent: '#f59e0b', danger: '#ef4444', success: '#22c55e', warning: '#f59e0b', pro: '#a78bfa' },
-  dark: {
-    gray: {
-      anchors: {
-        'surface-0': '#3a0d0d',
-        'surface-1': '#451111',
-        'surface-2': '#4f1414',
-        'surface-3': '#551717',
-        'text-primary': '#fff1e6',
-        'text-secondary': '#f5d0c0',
-        'text-muted': '#e0aa98',
-      },
-    },
-  },
-})
-const ALERT_LOOK: ThemeSetArgs = {
-  colors: ALERT_COLORS,
-  backdrop: { gradient: { stops: ['#5c0f0f', '#3a0d0d', '#7a3a07'], angle: 135 } },
-}
-
-// VS Code: title bar, status bar, activity bar and the window border go red.
-const VSCODE_COLORS = {
-  'titleBar.activeBackground': '#b91c1c',
-  'titleBar.activeForeground': '#ffffff',
-  'titleBar.inactiveBackground': '#991b1b',
-  'titleBar.inactiveForeground': '#ffe4e6',
-  'statusBar.background': '#b91c1c',
-  'statusBar.foreground': '#ffffff',
-  'statusBar.noFolderBackground': '#b91c1c',
-  'activityBar.background': '#7f1d1d',
-  'activityBar.foreground': '#ffffff',
-  'window.activeBorder': '#f59e0b',
-  'window.inactiveBorder': '#f59e0b',
-  'focusBorder': '#f59e0b',
-  'panel.border': '#f59e0b',
-  'sideBar.border': '#f59e0b',
-}
+// The colour and brightness come from palette.ts; the person picks them with
+// "/needs-you color <name|#hex>" and "/needs-you brightness <1-100>".
 const VSCODE_KEY = 'workbench.colorCustomizations'
 
 // Module variables reset on reload; the alert itself lives in $.state.
@@ -92,6 +62,12 @@ async function trace($: EngineInterface, line: string): Promise<void> {
 // The whole-app colour is on unless the person switched it off; kept across sessions.
 async function isColorOn($: EngineInterface): Promise<boolean> {
   return (await $.store.get('color')) !== 'off'
+}
+
+async function lookSettings($: EngineInterface): Promise<{ hex: string; brightness: number }> {
+  const hex = parseColor(String((await $.store.get('hue')) ?? '')) ?? PRESETS[DEFAULT_COLOR] ?? '#dc2626'
+  const brightness = parseBrightness(String((await $.store.get('brightness')) ?? '')) ?? DEFAULT_BRIGHTNESS
+  return { hex, brightness }
 }
 
 function oneLine(text: string, max = 120): string {
@@ -133,20 +109,26 @@ async function readSettings(
 }
 
 async function tintVscode($: EngineInterface): Promise<void> {
-  if ((await read($, vscodeBackupAtom)) !== null) return // already tinted
-  const root = await $.session.root()
-  const path = `${root}/.vscode/settings.json`
+  const existing = await read($, vscodeBackupAtom)
+  const path = existing?.path ?? `${await $.session.root()}/.vscode/settings.json`
   const settings = await readSettings($, path)
   if (settings === null) {
     $.ui.log(`needs-you: left ${path} alone (it has comments or is not plain JSON)`)
     return
   }
-  const had = Object.prototype.hasOwnProperty.call(settings, VSCODE_KEY)
-  const backup: VscodeBackup = { path, had, json: JSON.stringify(had ? settings[VSCODE_KEY] : null) }
-  await update($, vscodeBackupAtom, () => backup)
-  const previous = had && typeof settings[VSCODE_KEY] === 'object' ? settings[VSCODE_KEY] : {}
-  settings[VSCODE_KEY] = { ...(previous as object), ...VSCODE_COLORS }
-  await $.fs.write(path, `${JSON.stringify(settings, null, 2)}\n`)
+  // Back up only the person's own value, the first time; a recolour keeps it.
+  let backup = existing
+  if (backup === null) {
+    const had = Object.prototype.hasOwnProperty.call(settings, VSCODE_KEY)
+    backup = { path, had, json: JSON.stringify(had ? settings[VSCODE_KEY] : null) }
+    await update($, vscodeBackupAtom, () => backup)
+  }
+  const original: unknown = backup.had ? JSON.parse(backup.json) : null
+  const previous = original !== null && typeof original === 'object' ? original : {}
+  const { hex, brightness } = await lookSettings($)
+  settings[VSCODE_KEY] = { ...previous, ...vscodeColors(hex, brightness) }
+  await $.fs.write(path, `${JSON.stringify(settings, null, 2)}
+`)
 }
 
 async function untintVscode($: EngineInterface): Promise<void> {
@@ -162,7 +144,8 @@ async function untintVscode($: EngineInterface): Promise<void> {
 }
 
 async function themeDesktop($: EngineInterface): Promise<void> {
-  const set = await $.theme.set(ALERT_LOOK)
+  const { hex, brightness } = await lookSettings($)
+  const set = await $.theme.set(desktopLook(hex, brightness))
   void trace($, set.isDrawn ? 'theme drawn' : `theme not drawn: ${set.reason}`)
   if (set.isDrawn) await update($, isThemedAtom, () => true)
 }
@@ -177,17 +160,36 @@ async function unthemeDesktop($: EngineInterface): Promise<void> {
 
 // ---- Bring the window to the front -------------------------------------------
 
+// Each alert's window watchers carry its generation; a dismiss moves it on,
+// and a watcher of an older generation stops (ending its PowerShell).
+let watchGen = 0
+
+async function watchWindow($: EngineInterface, argv: string[], gen: number): Promise<void> {
+  const child = $.process.spawn({ argv })
+  for await (const { stream, text } of child) {
+    if (gen !== watchGen) break
+    if (stream === 'stdout' && text.includes('BACK')) {
+      await dismiss($, 'clicked the window')
+      break
+    }
+    if (stream === 'stdout' && /raised|already|none/.test(text)) {
+      void trace($, `focus: ${text.trim().split(/\r?\n/)[0] ?? ''}`)
+    }
+  }
+}
+
 async function bringToFront($: EngineInterface, surfaces: readonly string[]): Promise<void> {
   const script = `${$.plugin.root}/scripts/focus.ps1`
   const targets: [string, string][] = []
   if (surfaces.includes('vscode')) targets.push(['Code', baseName(await $.session.root())])
   if (surfaces.includes('desktop')) targets.push(['claude', ''])
+  const gen = watchGen
   for (const [proc, title] of targets) {
     const argv = ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', script, '-Process', proc]
+      '-File', script, '-Process', proc, '-WatchSeconds', '21600']
     if (title !== '') argv.push('-TitleMatch', title)
-    const ran = await $.process.run(argv, { timeoutMs: 20000 })
-    $.ui.log(`needs-you focus: ${ran.stdout.trim() || ran.stderr.trim()}`, { to: 'debug' })
+    // Runs on in the background: it brings the window forward, then waits for a click in it.
+    void watchWindow($, argv, gen).catch(error => trace($, `watch failed: ${String(error)}`))
   }
 }
 
@@ -253,8 +255,20 @@ async function raise($: EngineInterface, reason: string, detail: string): Promis
   }
 }
 
-async function dismiss($: EngineInterface): Promise<void> {
-  void trace($, 'dismiss')
+// After a colour or brightness change: repaint now if an alert is showing.
+async function recolor($: EngineInterface): Promise<void> {
+  if ((await read($, alertAtom)) === null || !(await isColorOn($))) return
+  const surfaces = await $.session.surfaces()
+  const jobs: Promise<void>[] = []
+  if (surfaces.includes('vscode')) jobs.push(tintVscode($))
+  if (surfaces.includes('desktop') || surfaces.includes('mobile')) jobs.push(themeDesktop($))
+  await Promise.allSettled(jobs)
+}
+
+async function dismiss($: EngineInterface, why = 'Got it'): Promise<void> {
+  if ((await read($, alertAtom)) === null) return
+  void trace($, `dismiss (${why})`)
+  watchGen += 1
   isHighlightedHere = false
   stopFlashing()
   await update($, alertAtom, () => null)
@@ -268,7 +282,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'needs-you',
-      description: 'needs-you: "clear" dismisses the alert, "color off|on" switches the red, "test" shows a sample',
+      description: 'needs-you: clear · test · color <name|#hex|on|off> · brightness <1-100>',
     })
     // Carry an un-dismissed alert across a reload.
     if ((await read($, alertAtom)) !== null) {
@@ -293,16 +307,41 @@ export const register: Register = on => {
       return { text: 'needs-you: alert dismissed.' }
     }
     if (args[0] === 'color' || args[0] === 'colour') {
-      if (args[1] === 'off') {
+      const value = args[1] ?? ''
+      if (value === 'off') {
         await $.store.set('color', 'off')
         await Promise.allSettled([untintVscode($), unthemeDesktop($)])
         return { text: 'needs-you: whole-app colour is off. Banner, toast and window-to-front stay on.' }
       }
-      if (args[1] === 'on') {
+      if (value === 'on') {
         await $.store.set('color', 'on')
-        return { text: 'needs-you: whole-app colour is on again from the next alert.' }
+        await recolor($)
+        return { text: 'needs-you: whole-app colour is on.' }
       }
-      return { text: `needs-you: whole-app colour is ${(await isColorOn($)) ? 'on' : 'off'}. Use "/needs-you color on" or "/needs-you color off".` }
+      if (value === '') {
+        const { hex, brightness } = await lookSettings($)
+        return {
+          text: `needs-you: colour ${(await isColorOn($)) ? 'on' : 'off'}, ${colorName(hex)}, brightness ${brightness}. Colours: ${Object.keys(PRESETS).join(', ')} or any #hex.`,
+        }
+      }
+      const hex = parseColor(value)
+      if (hex === null) {
+        return { text: `needs-you: "${value}" isn't a colour. Use one of ${Object.keys(PRESETS).join(', ')}, or a hex like #ff6600.` }
+      }
+      await $.store.set('hue', hex)
+      await $.store.set('color', 'on')
+      await recolor($)
+      return { text: `needs-you: alert colour is now ${colorName(hex)}. Try it with /needs-you test.` }
+    }
+    if (args[0] === 'brightness' || args[0] === 'bright') {
+      const level = parseBrightness(args[1] ?? '')
+      if (level === null) {
+        const { brightness } = await lookSettings($)
+        return { text: `needs-you: brightness is ${brightness}. Set it with /needs-you brightness <1-100> (higher is brighter).` }
+      }
+      await $.store.set('brightness', level)
+      await recolor($)
+      return { text: `needs-you: brightness is now ${level}. Try it with /needs-you test.` }
     }
     await raise($, 'Test alert', 'This is what it looks like when Claude waits for you.')
     return { text: 'needs-you: test alert raised. Click "Got it" on the band to dismiss.' }
@@ -340,6 +379,17 @@ export const register: Register = on => {
     }
     return next(e)
   }).catch(($, e, next) => (next.called ? { deny: 'needs-you hook failed' } : next(e)))
+
+  // Typing in the prompt box, or sending a message, means you're back.
+  on('prompt.edit', async ($, e, next) => {
+    if ((await read($, alertAtom)) !== null) void dismiss($, 'typing').catch(() => undefined)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('prompt.submit', async ($, e, next) => {
+    if ((await read($, alertAtom)) !== null) void dismiss($, 'sent a message').catch(() => undefined)
+    return next(e)
+  })
 
   // The main conversation finished a turn: it is your move.
   on('turn.complete', async ($, e, next) => {
