@@ -7,7 +7,7 @@ You ask Claude for something, switch to another window, and come back ten minute
 - **Brings the window to the front** (Windows) and flashes its taskbar button until you look.
 - **Tints the whole app** in a colour and brightness you choose (red by default): the Claude desktop app switches to a matching theme; in VS Code the title bar, status bar and activity bar change colour, with a contrasting border.
 - **Shows a flashing banner above the prompt** with the reason, a "waiting 2m 10s" timer and a **Got it** button.
-- Puts a 🔔 line in the **status line**, a **toast** and a **desktop notification**.
+- Puts a 🔔 line in the **status line** and sends a **desktop notification**.
 
 It never times out. It clears the moment you come back: when you **click anywhere in the window**, **start typing** in the prompt box, send a message, or click **Got it** (or type `/needs-you clear`). Every colour is then put back exactly as it was.
 
@@ -71,7 +71,7 @@ The window changes colour and a flashing banner appears above the prompt. Click 
 | `/needs-you clear` | Dismisses the alert (same as clicking **Got it**) |
 | `/needs-you color <name>` | Sets the alert colour: `red`, `orange`, `amber`, `yellow`, `green`, `teal`, `blue`, `indigo`, `purple`, `pink`, or any hex such as `#ff6600` |
 | `/needs-you brightness <1-100>` | How bright the tint is. `1` is a deep, dark tint; `100` is bright. Default `50` |
-| `/needs-you color off` | Never tint the app; keep the banner, toast and window-to-front |
+| `/needs-you color off` | Never tint the app; keep the banner, notification and window-to-front |
 | `/needs-you color on` | Turn the tint back on |
 | `/needs-you color` | Shows the current colour, brightness and whether the tint is on |
 

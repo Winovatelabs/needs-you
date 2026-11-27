@@ -244,9 +244,6 @@ async function raise($: EngineInterface, reason: string, detail: string): Promis
   $.ui.status(`🔔 Claude needs you: ${reason}`)
   // Only ping again when something new happened, not on every repeat.
   if (before === null || before.reason !== reason || !isHighlightedHere) {
-    $.ui.toast(`🔔 ${reason}${alert.detail ? ` — ${alert.detail}` : ''}`, {
-      timeoutMs: 15000,
-    })
     void $.ui
       .notify(alert.detail || reason, { title: `Claude: ${reason}`, key: NOTIFY_KEY })
       .catch(() => undefined)
